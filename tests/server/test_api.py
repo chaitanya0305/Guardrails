@@ -120,6 +120,38 @@ def test_chat_completion_with_default_configs():
     assert res["choices"][0]["message"]["role"] == "assistant"
 
 
+@pytest.mark.asyncio
+async def test_get_rails_cache_does_not_mix_up_hyphenated_config_ids(tmp_path, monkeypatch):
+    """["input", "output"] and ["input-output"] are different configs and need separate cache entries."""
+    for config_id, rails in (
+        ("input", {"input": {"flows": ["block input"]}}),
+        ("output", {"output": {"flows": ["block output"]}}),
+        ("input-output", {}),
+    ):
+        config_dir = tmp_path / config_id
+        config_dir.mkdir()
+        (config_dir / "config.yml").write_text(json.dumps({"models": [], "rails": rails}))
+    (tmp_path / "input" / "rails.co").write_text("define subflow block input\n  bot refuse\n  stop\n")
+    (tmp_path / "output" / "rails.co").write_text("define subflow block output\n  bot refuse\n  stop\n")
+    monkeypatch.setattr(api.app, "rails_config_path", str(tmp_path))
+
+    hyphenated = await api._get_rails(["input-output"])
+    combined = await api._get_rails(["input", "output"])
+
+    assert combined is not hyphenated
+    assert combined.config.rails.input.flows == ["block input"]
+    assert combined.config.rails.output.flows == ["block output"]
+    assert await api._get_rails(["input-output"]) is hyphenated
+
+
+@pytest.mark.asyncio
+async def test_get_rails_rejects_config_id_with_separator_before_cache_lookup(tmp_path, monkeypatch):
+    monkeypatch.setitem(api.llm_rails_instances, "input/output", object())
+
+    with pytest.raises(ValueError, match="Invalid config_id"):
+        await api._get_rails(["input/output"])
+
+
 def test_request_body_validation():
     """Test GuardrailsChatCompletionRequest validation."""
 

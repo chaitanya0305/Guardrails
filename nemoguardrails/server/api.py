@@ -386,7 +386,9 @@ def _has_config_file(path: str) -> bool:
 
 def _generate_cache_key(config_ids: List[str], model_name: Optional[str] = None) -> str:
     """Generates a cache key for the given config ids and model name."""
-    key = "-".join(config_ids)
+    # Config ids cannot contain "/", so joining on it cannot make two id lists collide
+    # (with "-", ["a", "b"] and ["a-b"] shared one cache entry).
+    key = "/".join(config_ids)
     if model_name:
         key = f"{key}:{model_name}"
     return key
@@ -488,6 +490,11 @@ async def _get_rails(config_ids: List[str], model_name: Optional[str] = None) ->
         config_ids: List of configuration IDs to load
         model_name: The model name from the request (overrides config's main model)
     """
+    for config_id in config_ids:
+        # @NOTE: (Rdinu) Reject config_ids that contain dangerous characters or sequences
+        if re.search(r"[\\/]|(\.\.)", config_id):
+            raise ValueError("Invalid config_id.")
+
     configs_cache_key = _generate_cache_key(config_ids, model_name)
 
     if configs_cache_key in llm_rails_instances:
@@ -507,10 +514,6 @@ async def _get_rails(config_ids: List[str], model_name: Optional[str] = None) ->
     for config_id in config_ids:
         base_path = os.path.abspath(app.rails_config_path)
         full_path = os.path.normpath(os.path.join(base_path, config_id))
-
-        # @NOTE: (Rdinu) Reject config_ids that contain dangerous characters or sequences
-        if re.search(r"[\\/]|(\.\.)", config_id):
-            raise ValueError("Invalid config_id.")
 
         if os.path.commonprefix([full_path, base_path]) != base_path:
             raise ValueError("Access to the specified path is not allowed.")
