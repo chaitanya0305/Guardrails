@@ -343,6 +343,54 @@ def test_hooks_server_section_only_in_an_imported_config_loads_as_written(tmp_pa
     assert RailsConfig.from_path(str(local)).hooks_server == HooksServerConfig(**STRICT_HOOKS_SERVER)
 
 
+INPUT_RAILS = {"input": {"flows": ["my input rail"]}}
+OUTPUT_RAILS = {"output": {"flows": ["my output rail"], "streaming": {"enabled": True}}}
+
+
+def _assert_keeps_both_rails_sections(config: RailsConfig):
+    assert config.rails.input.flows == ["my input rail"]
+    assert config.rails.output.flows == ["my output rail"]
+    assert config.rails.output.streaming.enabled is True
+
+
+def test_rails_sections_in_two_files_of_a_directory_are_merged(tmp_path):
+    """A config directory where two files set rails keeps the rails of both, whichever file is read last."""
+    config_dir = _config_dir(tmp_path / "config", {"models": [], "rails": INPUT_RAILS})
+    (config_dir / "output_rails.yml").write_text(yaml.safe_dump({"rails": OUTPUT_RAILS}))
+
+    _assert_keeps_both_rails_sections(RailsConfig.from_path(str(config_dir)))
+
+
+def test_rails_sections_in_a_config_and_its_import_are_merged(tmp_path):
+    """A config that sets rails and imports a config that sets rails too keeps the rails of both."""
+    shared = _config_dir(tmp_path / "shared", {"rails": OUTPUT_RAILS})
+    local = _config_dir(tmp_path / "local", {"models": [], "import_paths": [str(shared)], "rails": INPUT_RAILS})
+
+    _assert_keeps_both_rails_sections(RailsConfig.from_path(str(local)))
+
+
+def test_rails_sections_in_both_contents_are_merged():
+    """from_content() with a rails section in both the config dict and the YAML content keeps the rails of both."""
+    config = RailsConfig.from_content(
+        config={"models": [], "rails": INPUT_RAILS},
+        yaml_content=yaml.safe_dump({"rails": OUTPUT_RAILS}),
+    )
+
+    _assert_keeps_both_rails_sections(config)
+
+
+def test_rails_flows_set_in_two_files_are_kept_once_in_order(tmp_path):
+    """A flow listed in two files runs once, after the flows of the file read first."""
+    config_dir = _config_dir(tmp_path / "config", {"models": []})
+    (config_dir / "a.yml").write_text(yaml.safe_dump({"rails": {"input": {"flows": ["rail a", "rail b"]}}}))
+    (config_dir / "b.yml").write_text(yaml.safe_dump({"rails": {"input": {"flows": ["rail b", "rail c"]}}}))
+
+    flows = RailsConfig.from_path(str(config_dir)).rails.input.flows
+
+    assert sorted(flows) == ["rail a", "rail b", "rail c"]
+    assert flows in (["rail a", "rail b", "rail c"], ["rail b", "rail c", "rail a"])
+
+
 @pytest.mark.parametrize(
     "config_path",
     [

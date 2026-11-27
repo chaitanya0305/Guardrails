@@ -820,6 +820,12 @@ def _join_config(dest_config: dict, additional_config: dict, source: Optional[st
             )
         dest_config["hooks_server"] = additional_config["hooks_server"]
 
+    if isinstance(dest_config.get("rails"), dict) and isinstance(additional_config.get("rails"), dict):
+        # Replacing one section with another would silently drop the rails the other file configured.
+        dest_config["rails"] = _merge_rails_sections(dest_config["rails"], additional_config["rails"])
+    elif "rails" in additional_config:
+        dest_config["rails"] = additional_config["rails"]
+
     if "embedding_search_provider" in additional_config:
         dest_config["embedding_search_provider"] = (
             dest_config.get("embedding_search_provider", {}) or additional_config["embedding_search_provider"]
@@ -841,7 +847,6 @@ def _join_config(dest_config: dict, additional_config: dict, source: Optional[st
         "prompting_mode",
         "knowledge_base",
         "core",
-        "rails",
         "streaming",
         "passthrough",
         "raw_llm_call_action",
@@ -869,6 +874,7 @@ def _join_config(dest_config: dict, additional_config: dict, source: Optional[st
             "embedding_search_provider",
             "import_paths",
             "hooks_server",
+            "rails",
         }
     )
 
@@ -877,6 +883,20 @@ def _join_config(dest_config: dict, additional_config: dict, source: Optional[st
 
     # Reads all the other fields and merges them with the custom_data field
     merge_two_dicts(dest_config.get("custom_data", {}), additional_config, ignore_fields)
+
+
+def _merge_rails_sections(dest: dict, additional: dict) -> dict:
+    """Merge two `rails` sections: nested sections merge, flow lists keep each flow once, other values are replaced."""
+    merged = dict(dest)
+    for key, value in additional.items():
+        current = merged.get(key)
+        if isinstance(current, dict) and isinstance(value, dict):
+            merged[key] = _merge_rails_sections(current, value)
+        elif isinstance(current, list) and isinstance(value, list):
+            merged[key] = _unique_list_concat(current, value)
+        else:
+            merged[key] = value
+    return merged
 
 
 def _load_path(

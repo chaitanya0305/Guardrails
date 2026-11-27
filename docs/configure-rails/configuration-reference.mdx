@@ -825,6 +825,9 @@ import_paths:
     - path/to/shared/config
 ```
 
+When more than one file of a configuration, or a configuration it imports, sets a `rails` section, the sections are merged.
+The flow lists are combined, keeping each flow once, so no file drops the rails another file configures.
+
 ---
 
 ## Complete Example
