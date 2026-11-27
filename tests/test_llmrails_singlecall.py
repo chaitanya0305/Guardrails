@@ -19,6 +19,7 @@ import json
 import pytest
 
 from nemoguardrails import LLMRails, RailsConfig
+from nemoguardrails.streaming import StreamingHandler
 from nemoguardrails.testing.fake_model import FakeLLMModel
 from nemoguardrails.types import LLMResponse, ToolCall, ToolCallChunk, ToolCallDeltaChunk
 from tests.utils import TestChat
@@ -156,3 +157,47 @@ async def test_single_call_text_still_streams_successfully():
     )
     chunks = await asyncio.wait_for(_collect_single_call_stream(rails), timeout=3)
     assert "".join(chunks) == "Hello, there!"
+
+
+@pytest.mark.asyncio
+async def test_single_call_stream_does_not_repeat_text_before_stop_token():
+    seen_by_output_rail = []
+
+    async def record_bot_message(context: dict):
+        seen_by_output_rail.append(context.get("bot_message"))
+        return True
+
+    config = RailsConfig.from_content(
+        config={
+            "models": [],
+            "streaming": True,
+            "rails": {"dialog": {"single_call": {"enabled": True}}, "output": {"flows": ["record output"]}},
+        },
+        colang_content=(
+            'define user express greeting\n  "hello"\n'
+            "define flow\n  user express greeting\n  bot express greeting\n"
+            "define subflow record output\n  execute record_bot_message\n"
+        ),
+    )
+    rails = LLMRails(
+        config,
+        llm=FakeLLMModel(
+            responses=['  express greeting\nbot express greeting\n  "Hello, there friend!"\n\nbot ask how are you']
+        ),
+    )
+    rails.register_action(record_bot_message)
+
+    handler = StreamingHandler()
+
+    async def collect():
+        return [chunk async for chunk in handler]
+
+    consumer = asyncio.create_task(collect())
+    result = await asyncio.wait_for(
+        rails.generate_async(messages=[{"role": "user", "content": "hello"}], streaming_handler=handler), timeout=3
+    )
+    chunks = await asyncio.wait_for(consumer, timeout=3)
+
+    assert "".join(chunks) == "Hello, there friend!"
+    assert result["content"] == "Hello, there friend!"
+    assert seen_by_output_rail == ["Hello, there friend!"]

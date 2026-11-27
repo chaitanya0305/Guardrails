@@ -266,6 +266,9 @@ class StreamingHandler(AsyncIterator):
                         # We push that as well.
                         if len(self.completion) > len(prev_completion):
                             self.current_chunk = self.completion[len(prev_completion) :]
+                            # push_chunk sends current_chunk back through _process, which
+                            # appends it to the completion again.
+                            self.completion = prev_completion
                             await self.push_chunk(END_OF_STREAM)
                         # And we stop the streaming
                         self.streaming_finished_event.set()

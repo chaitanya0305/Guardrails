@@ -270,6 +270,27 @@ async def test_suffix_with_stop_and_pipe_4():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("use_pipe", [False, True])
+async def test_stop_keeps_completion_free_of_duplicate_text(use_pipe):
+    handler = StreamingHandler()
+    handler.stop = ['"\n']
+    consumer_handler = handler
+    if use_pipe:
+        consumer_handler = StreamingHandler()
+        handler.set_pipe_to(consumer_handler)
+    consumer = StreamingConsumer(consumer_handler)
+
+    try:
+        for chunk in ["Hello", " there", ' friend"\n', "bot express greeting"]:
+            await handler.push_chunk(chunk)
+
+        assert await handler.wait() == "Hello there friend"
+        assert "".join(await consumer.get_chunks()) == "Hello there friend"
+    finally:
+        await consumer.cancel()
+
+
+@pytest.mark.asyncio
 async def test_set_pipe_to():
     """Test set_pipe_to verify streaming is correctly piped to another handler."""
 
