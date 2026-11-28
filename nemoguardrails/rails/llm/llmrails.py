@@ -171,6 +171,10 @@ class LLMRails(BaseGuardrails):
     llm: Optional[LLMModel]
     runtime: Runtime
 
+    # Most conversations whose events `events_history_cache` keeps. Every generation without
+    # a state object adds an entry, so the least recently used one is dropped past this size.
+    events_history_cache_max_size: int = 1000
+
     @property
     def kb(self):
         warnings.warn(
@@ -810,7 +814,10 @@ class LLMRails(BaseGuardrails):
             while p > 0:
                 cache_key = get_history_cache_key(messages[0:p])
                 if cache_key in self.events_history_cache:
-                    events = self.events_history_cache[cache_key].copy()
+                    # Re-inserted so the entry counts as the most recently used one.
+                    cached_events = self.events_history_cache.pop(cache_key)
+                    self.events_history_cache[cache_key] = cached_events
+                    events = cached_events.copy()
                     request_context = {"generation_options": None}
                     if messages[0]["role"] == "context":
                         request_context["generation_options"] = messages[0]["content"].get("generation_options")
@@ -948,6 +955,14 @@ class LLMRails(BaseGuardrails):
                     )
 
         return events
+
+    def _store_events_history(self, cache_key: str, history_events: List[dict]) -> None:
+        """Cache the events for a conversation, dropping the least recently used entries past the size limit."""
+        cache = self.events_history_cache
+        cache.pop(cache_key, None)
+        cache[cache_key] = history_events
+        while len(cache) > self.events_history_cache_max_size:
+            cache.pop(next(iter(cache)))
 
     @staticmethod
     def _ensure_explain_info() -> ExplainInfo:
@@ -1243,7 +1258,7 @@ class LLMRails(BaseGuardrails):
                 # Save the new events in the history and update the cache
                 cache_message = {**new_message, "tool_calls": tool_calls} if tool_calls else new_message
                 cache_key = get_history_cache_key((messages) + [cache_message])  # type: ignore
-                self.events_history_cache[cache_key] = history_events
+                self._store_events_history(cache_key, history_events)
             else:
                 output_state = {"events": history_events}
 

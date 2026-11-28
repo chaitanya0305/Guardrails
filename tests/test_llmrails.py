@@ -1662,3 +1662,35 @@ def test_config_without_iorails_only_tool_settings_is_not_warned_about():
         LLMRailsEngine(config, llm=FakeLLMModel(responses=[]))
 
     assert _ignored_settings_warnings(record) == []
+
+
+@pytest.mark.asyncio
+async def test_events_history_cache_drops_least_recently_used_entries():
+    """Each generation without a state object adds a cache entry, so the cache must stay within its size limit."""
+    config = RailsConfig.from_content(config={"models": []})
+    rails = LLMRailsEngine(config, llm=FakeLLMModel(responses=["Hi!"] * 5))
+    rails.events_history_cache_max_size = 3
+
+    for i in range(5):
+        await rails.generate_async(messages=[{"role": "user", "content": f"message {i}"}])
+
+    assert list(rails.events_history_cache) == ["message 2:Hi!", "message 3:Hi!", "message 4:Hi!"]
+
+
+@pytest.mark.asyncio
+async def test_events_history_cache_keeps_a_conversation_it_reads():
+    """A cache hit marks the conversation as recently used, so it outlives entries written before it."""
+    config = RailsConfig.from_content(config={"models": []})
+    rails = LLMRailsEngine(config, llm=FakeLLMModel(responses=["Hi!"] * 3))
+    rails.events_history_cache_max_size = 2
+
+    await rails.generate_async(messages=[{"role": "user", "content": "a"}])
+    await rails.generate_async(messages=[{"role": "user", "content": "b"}])
+    # Continuing conversation "a" reads its cached events before a new entry is stored.
+    rails._get_events_for_messages(
+        [{"role": "user", "content": "a"}, {"role": "assistant", "content": "Hi!"}, {"role": "user", "content": "c"}],
+        None,
+    )
+    await rails.generate_async(messages=[{"role": "user", "content": "d"}])
+
+    assert list(rails.events_history_cache) == ["a:Hi!", "d:Hi!"]
